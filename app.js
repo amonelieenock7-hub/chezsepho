@@ -22,6 +22,34 @@ const PRIX_SB = {
     }
 };
 
+// BOOTSTRAP_SB : connexion à Supabase pour enregistrer commandes et réservations.
+// On ne définit que ce qui manque déjà (supabase-config.js peut en fournir une partie).
+(function () {
+    try {
+        if (typeof sb === 'undefined' && window.supabase && window.supabase.createClient) {
+            window.sb = window.supabase.createClient(PRIX_SB.url, PRIX_SB.key);
+        }
+        if (typeof ensureAuth === 'undefined') {
+            window.ensureAuth = async () => {
+                const { data: { session } } = await window.sb.auth.getSession();
+                if (!session) {
+                    const { error } = await window.sb.auth.signInAnonymously();
+                    if (error) throw error;
+                }
+            };
+        }
+        if (typeof items === 'undefined') {
+            window.items = ls => ls.map(l => ({ produit_id: l.dbId || l.id, quantite: l.q }));
+        }
+        if (typeof ymd === 'undefined') {
+            window.ymd = n => {
+                const d = new Date(); d.setDate(d.getDate() + n);
+                return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+            };
+        }
+    } catch (e) {}
+})();
+
 // Valeurs de secours si Supabase ne répond pas
 const CREPES = [
     { id: 'nature', n: 'Crêpe nature', d: 'Base parfaite pour ajouter votre garniture', p: 1000, t: 'sucre' },
