@@ -36,10 +36,11 @@ select{padding:8px;border-radius:8px;border:1px solid #eadfce;background:#fff}
 <p class="e" id="de"></p><div id="list"></div></section>
 </main>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
-<script src="supabase-config.js"></script>
 <script>
 (function(){
 const $=s=>document.querySelector(s);
+if(!window.supabase){$('#le').textContent='Impossible de charger Supabase. Vérifiez votre connexion internet ou désactivez le bloqueur de publicités.';return}
+const sb=window.supabase.createClient('https://jkzcimkpwldtoxeqifwa.supabase.co','eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImpremNpbWtwd2xkdG94ZXFpZndhIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTA3NzA5ODIsImV4cCI6MjEwNjM0Njk4Mn0.K9za506Upvs8FwpUDft9DF6PsbiaZj7bxvWKAtfc-GQ');
 const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const fmt=n=>Math.round(n).toLocaleString('fr-FR').replace(/[\u202f\u00a0]/g,' ')+' F CFA';
 const PAYEES=['payee','en_preparation','en_livraison','livree'];
@@ -50,11 +51,14 @@ const wa=t=>{const d=String(t||'').replace(/\D/g,'');return d.length===10?'225'+
 const show=(a)=>{$('#login').classList.toggle('h',a);$('#dash').classList.toggle('h',!a);$('#out').classList.toggle('h',!a)};
 
 async function demarrer(){
-  const {data:{session}}=await sb.auth.getSession();
-  if(!session||session.user.is_anonymous){show(false);return}
-  const {data:ok}=await sb.rpc('est_admin');
-  if(!ok){$('#le').textContent='Ce compte n’est pas administrateur.';await sb.auth.signOut();show(false);return}
-  show(true);await charger();clearInterval(timer);timer=setInterval(charger,30000);
+  try{
+    const {data:{session}}=await sb.auth.getSession();
+    if(!session||session.user.is_anonymous){show(false);return}
+    const {data:ok,error}=await sb.rpc('est_admin');
+    if(error)throw error;
+    if(!ok){$('#le').textContent='Ce compte n’est pas administrateur. Vérifiez la table admins dans Supabase.';await sb.auth.signOut();show(false);return}
+    show(true);await charger();clearInterval(timer);timer=setInterval(charger,30000);
+  }catch(x){show(false);$('#le').textContent='Erreur : '+(x.message||x)}
 }
 
 async function charger(){
@@ -118,12 +122,16 @@ document.addEventListener('click',e=>{
 });
 $('#rf').onclick=charger;
 $('#out').onclick=async()=>{clearInterval(timer);await sb.auth.signOut();show(false)};
-$('#go').onclick=async()=>{
-  $('#le').textContent='';
-  const {error}=await sb.auth.signInWithPassword({email:$('#em').value.trim(),password:$('#pw').value});
-  if(error){$('#le').textContent='E-mail ou mot de passe incorrect.';return}
-  demarrer();
-};
+async function connexion(){
+  const le=$('#le'); le.textContent='Connexion…';
+  try{
+    const {error}=await sb.auth.signInWithPassword({email:$('#em').value.trim(),password:$('#pw').value});
+    if(error){le.textContent=/invalid|credentials/i.test(error.message)?'E-mail ou mot de passe incorrect.':'Erreur : '+error.message;return}
+    le.textContent='';await demarrer();
+  }catch(x){le.textContent='Erreur : '+(x.message||x)}
+}
+$('#go').onclick=connexion;
+$('#pw').addEventListener('keydown',e=>{if(e.key==='Enter')connexion()});
 demarrer();
 })();
 </script></body></html>
