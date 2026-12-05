@@ -32,7 +32,7 @@ select{padding:8px;border-radius:8px;border:1px solid #eadfce;background:#fff}
 <p class="e" id="le"></p><button id="go">Se connecter</button></section>
 <section id="dash" class="h">
 <div class="grid" id="stats"></div>
-<div class="tabs"><button data-f="attente">À valider</button><button data-f="toutes">Toutes</button><button class="g" id="rf">Actualiser</button></div>
+<div class="tabs"><button data-f="attente">À valider</button><button data-f="toutes">Commandes</button><button data-f="resa">Réservations</button><button class="g" id="rf">Actualiser</button></div>
 <p class="e" id="de"></p><div id="list"></div></section>
 </main>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
@@ -45,7 +45,7 @@ const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;'
 const fmt=n=>Math.round(n).toLocaleString('fr-FR').replace(/[\u202f\u00a0]/g,' ')+' F CFA';
 const PAYEES=['payee','en_preparation','en_livraison','livree'];
 const LIB={en_attente_paiement:'Validation en attente',payee:'Commande confirmée',en_preparation:'En préparation',en_livraison:'En livraison',livree:'Livrée',annulee:'Annulée'};
-let cmds=[],noms={},couts={},filtre='attente',timer;
+let cmds=[],res=[],noms={},couts={},filtre='attente',timer;
 
 const wa=t=>{const d=String(t||'').replace(/\D/g,'');return d.length===10?'225'+d:d};
 const show=(a)=>{$('#login').classList.toggle('h',a);$('#dash').classList.toggle('h',!a);$('#out').classList.toggle('h',!a)};
@@ -69,7 +69,10 @@ async function charger(){
    .select('id,numero,statut,nom_client,telephone_wave,sous_total,frais_livraison,total,created_at,commande_lignes(produit_id,quantite,prix_unitaire),livraisons(commune,quartier)')
    .order('created_at',{ascending:false}).limit(300);
   $('#de').textContent=error?error.message:'';
-  if(!error){cmds=data;rendre()}
+  if(!error){cmds=data}
+  const r2=await sb.from('reservations').select('id,numero,jour,creneau,statut,total,paye,created_at,reservation_lignes(produit_id,quantite,prix_unitaire)').order('created_at',{ascending:false}).limit(200);
+  if(r2.error)$('#de').textContent=r2.error.message;else res=r2.data||[];
+  if(!error)rendre()
 }
 
 function rendre(){
@@ -79,15 +82,23 @@ function rendre(){
     nb++;enc+=c.total;
     (c.commande_lignes||[]).forEach(l=>{benef+=(l.prix_unitaire-(couts[l.produit_id]||0))*l.quantite});
   });
-  const att=cmds.filter(c=>c.statut==='en_attente_paiement').length;
+  res.filter(r=>new Date(r.created_at)>=d&&r.paye&&r.statut!=='annulee').forEach(r=>{
+    nb++;enc+=r.total;
+    (r.reservation_lignes||[]).forEach(l=>{benef+=(l.prix_unitaire-(couts[l.produit_id]||0))*l.quantite});
+  });
+  const resAtt=res.filter(r=>!r.paye&&r.statut==='reservee');
+  const att=cmds.filter(c=>c.statut==='en_attente_paiement').length+resAtt.length;
   $('#stats').innerHTML=
    `<div class="k"><small>À valider</small><b>${att}</b></div>`+
    `<div class="k"><small>Commandes validées (semaine)</small><b>${nb}</b></div>`+
    `<div class="k"><small>Encaissé cette semaine</small><b>${fmt(enc)}</b></div>`+
    `<div class="k"><small>Bénéfice crêpes (semaine)</small><b>${fmt(benef)}</b></div>`;
   document.querySelectorAll('.tabs [data-f]').forEach(b=>b.classList.toggle('on',b.dataset.f===filtre));
-  const l=cmds.filter(c=>filtre==='toutes'||c.statut==='en_attente_paiement');
-  $('#list').innerHTML=l.length?l.map(carte).join(''):'<p class="d">Aucune commande ici.</p>';
+  let h='';
+  if(filtre==='resa')h=res.map(carteR).join('');
+  else if(filtre==='toutes')h=cmds.map(carte).join('');
+  else h=cmds.filter(c=>c.statut==='en_attente_paiement').map(carte).join('')+resAtt.map(carteR).join('');
+  $('#list').innerHTML=h||'<p class="d">Rien ici pour le moment.</p>';
 }
 
 function carte(c){
@@ -103,6 +114,22 @@ function carte(c){
   <select data-s="${c.id}">${Object.keys(LIB).map(k=>`<option value="${k}" ${k===c.statut?'selected':''}>${LIB[k]}</option>`).join('')}</select></div></article>`;
 }
 
+const LIBR={reservee:'Réservée',retiree:'Retirée',annulee:'Annulée',expiree:'Expirée'};
+function carteR(r){
+  const j=new Date(r.jour+'T00:00').toLocaleDateString('fr-FR',{weekday:'long',day:'numeric',month:'long'});
+  return `<article class="c"><div class="top"><b>${esc(r.numero)} · Réservation</b><span class="d">${new Date(r.created_at).toLocaleString('fr-FR',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'})}</span></div>
+  <div class="bar ${r.paye?'v':r.statut==='annulee'?'x':''}">${r.paye?'✓ Paiement validé':'⏳ Paiement à valider'}</div>
+  <div><b>Retrait : ${esc(j)} à ${esc(String(r.creneau).slice(0,5))}</b></div>
+  <ul>${(r.reservation_lignes||[]).map(l=>`<li>${l.quantite} × ${esc(noms[l.produit_id]||l.produit_id)} — ${fmt(l.prix_unitaire*l.quantite)}</li>`).join('')}</ul>
+  <div><b>Total à recevoir sur Wave : ${fmt(r.total)}</b></div>
+  <div class="v2"><label><input type="checkbox" data-rv="${r.id}" ${r.paye?'checked':''}> Paiement Wave reçu : valider</label>
+  <select data-rs="${r.id}">${Object.keys(LIBR).map(k=>`<option value="${k}" ${k===r.statut?'selected':''}>${LIBR[k]}</option>`).join('')}</select></div></article>`;
+}
+async function majR(id,champs){
+  const {error}=await sb.from('reservations').update(champs).eq('id',id);
+  if(error)$('#de').textContent=error.message;
+  await charger();
+}
 async function maj(id,statut){
   const {error}=await sb.from('commandes').update({statut}).eq('id',id);
   if(error)$('#de').textContent=error.message;
@@ -116,6 +143,8 @@ document.addEventListener('change',e=>{
     maj(t.dataset.v,t.checked?'payee':'en_attente_paiement');
   }
   if(t.dataset.s)maj(t.dataset.s,t.value);
+  if(t.dataset.rv)majR(t.dataset.rv,{paye:t.checked});
+  if(t.dataset.rs)majR(t.dataset.rs,{statut:t.value});
 });
 document.addEventListener('click',e=>{
   const f=e.target.dataset&&e.target.dataset.f;if(f){filtre=f;rendre()}
